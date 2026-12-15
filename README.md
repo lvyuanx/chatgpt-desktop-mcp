@@ -1,10 +1,10 @@
 # chatgpt-desktop-mcp
 
-让 Codex 或其他支持 **MCP stdio** 的客户端操作 Mac 上已登录的 ChatGPT 桌面版。你可以让客户端把问题发到独立窗口、读取回复、带着文件继续追问，或在已有的 Codex 项目里提交工作任务。
+让 Codex、Google Antigravity 或其他支持 **MCP stdio** 的客户端操作 Mac 上已登录的 ChatGPT 桌面版。你可以让客户端把问题发到独立窗口、读取回复、带着文件继续追问，或在已有的 Codex 项目里提交工作任务。
 
 服务通过 macOS 辅助功能读取和操作真实窗口，复用桌面版账号，无需配置 OpenAI API Key。**执行期间请保持 Mac 解锁，并把目标窗口留给服务使用。**
 
-[安装与配置](#安装与配置) · [首次验证](#首次验证) · [使用示例](#使用示例) · [工具速查](#工具速查) · [故障排查](#故障排查)
+[安装与配置](#安装与配置) · [Antigravity 接入](#antigravity-接入) · [首次验证](#首次验证) · [使用示例](#使用示例) · [工具速查](#工具速查) · [故障排查](#故障排查)
 
 ## 能做什么
 
@@ -72,7 +72,26 @@ command = "/absolute/path/to/node"
 args = ["/absolute/path/to/chatgpt-desktop-mcp/dist/index.js"]
 ```
 
-支持 `mcpServers` 的 JSON 客户端可将以下条目合并到现有配置中，保留其他服务。
+### Antigravity 接入
+
+只使用 Google Antigravity 时，无需安装 Codex CLI 或运行 `scripts/install.sh`。先按方式 B 完成构建。如果已经为 Codex 构建过，可以复用同一份 `dist/index.js`，但仍需在 Antigravity 中单独注册。
+
+**选择配置范围**，同一服务只需配置一次。
+
+| 使用范围 | 配置文件 |
+| --- | --- |
+| 所有项目 | `~/.gemini/config/mcp_config.json` |
+| 仅当前工作区 | `<工作区根目录>/.agents/mcp_config.json`，注意避免将个人绝对路径提交到共享仓库 |
+
+在 Antigravity IDE 的 Agent 侧栏顶部点击 **… → MCP Servers → Manage MCP Servers → View raw config**。使用 Antigravity App 时，可直接编辑上表中的文件，再到 **Settings → Installed MCP Servers** 查看连接状态。CLI 用户可输入 `/mcp` 检查服务。
+
+**生成本机配置**。在本仓库根目录执行以下命令，终端会打印已填好绝对路径的 JSON，不会改写已有文件。
+
+```bash
+node -e 'console.log(JSON.stringify({mcpServers:{"chatgpt-desktop":{command:process.execPath,args:[require("node:path").resolve("dist/index.js")]}}},null,2))'
+```
+
+新文件可直接粘贴输出。已有 `mcpServers` 时，只合并其中的 `chatgpt-desktop` 条目，保留其他服务。以下为结构示例，其他支持 `mcpServers` 的 JSON 客户端也可以参考。
 
 ```json
 {
@@ -86,6 +105,16 @@ args = ["/absolute/path/to/chatgpt-desktop-mcp/dist/index.js"]
 ```
 
 保存后重新加载客户端的 MCP 配置或重启客户端。服务由客户端按需启动，无需单独监听端口。移动仓库或更换 Node.js 安装位置后，请更新绝对路径。
+
+**在 Antigravity 中验证**。先打开并登录 ChatGPT 桌面版，再在 Antigravity 新对话中输入以下指令。
+
+> 调用 chatgpt-desktop 的 chatgpt_status，告诉我 running、trusted 和窗口数量。不要发送聊天消息。
+
+确认 `running` 和 `trusted` 都为 `true` 后，可在普通聊天模式测试一次真实收发。
+
+> 用 chatgpt_ask 新建聊天，要求 ChatGPT 只回复 AGY_READY，等待 60 秒，返回实际收到的 response。
+
+若终端测试通过而 Antigravity 报权限错误，请检查 macOS 辅助功能中启动服务的 Antigravity 宿主是否也已获授权。若找不到服务，先核对当前工作区、JSON 格式和两个绝对路径，再重新加载配置。更多配置项见 [Google Antigravity MCP 官方文档](https://antigravity.google/docs/mcp/)。
 
 ## 首次验证
 
