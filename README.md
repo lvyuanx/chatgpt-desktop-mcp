@@ -10,7 +10,7 @@
 
 | 场景 | 操作方式 |
 | --- | --- |
-| 快速问答 | `chatgpt_ask` 默认打开独立窗口，新建聊天并等待回复 |
+| 快速问答 | `chatgpt_ask` 默认优先复用空闲专用窗口，新建聊天并等待回复 |
 | 连续追问 | 按窗口 ID 和聊天标题定位对话，读取历史消息后继续发送 |
 | 长任务 | `chatgpt_send` 返回任务 ID，客户端可以先做其他事，稍后查询结果 |
 | 文件分析 | 上传本地文件或图片，确认附件就绪后连同问题一起发送 |
@@ -155,6 +155,19 @@ Antigravity 负责关键决策、派发和验收，桌面 Codex 负责开发、�
 
 **模型选择依赖桌面界面**。Skill 通过自然语言解析要求，MCP 按可见菜单项操作。若当前版本没有暴露强度选项、模型不可用或无法确认选中状态，技能要求暂停派发。此时在目标 Codex 窗口手动选好模型和强度，再告诉 Antigravity「重新核对后继续原任务」。
 
+### 窗口复用与关闭
+
+更新服务后重启 MCP 客户端，并按上文重新复制全局 Skill。新版 `/codex-exec` 会在同一窗口返工，所有项目验收通过后调用关闭工具。直接调用 `ask` 或 `send` 的客户端需要自行确认验收。`completed` 只表示已读取回复，便于先追问再关闭。
+
+```bash
+node tests/client.mjs '["list_windows",{}]'
+# 确认验收后，替换为实际窗口和最新任务 ID
+node tests/client.mjs '["close_window",{"window":12345,"task_id":"12345678-1234-4123-8123-123456789abc"}]'
+node tests/client.mjs '["cleanup_windows",{}]'
+```
+
+`closed:true` 表示已确认关闭。若返回 `reason`，窗口会保留。服务优先复用空白专用窗口或已验收且仍匹配原对话的空闲窗口。草稿、附件、生成中、对话变化或前台近期输入会阻止回收。没有后台定时清理，稍后可再次调用清理工具。用户自建窗口、升级前遗留窗口以及应用重启后无法核对归属的窗口不参与回收。关闭窗口不执行删除聊天操作。
+
 ## 首次验证
 
 在仓库根目录运行自带的测试客户端。第一条命令只检查连接，不发送聊天消息。
@@ -163,7 +176,7 @@ Antigravity 负责关键决策、派发和验收，桌面 Codex 负责开发、�
 node tests/client.mjs '["status",{}]'
 ```
 
-正常情况下会看到 `tools 21`。`running` 表示应用是否运行，`trusted` 表示当前进程是否有辅助功能权限，`windows` 列出窗口 ID 和标题。若应用未运行，可以先执行 `node tests/client.mjs '["open",{}]'`。
+正常情况下会看到 `tools 24`。`running` 表示应用是否运行，`trusted` 表示当前进程是否有辅助功能权限，`windows` 列出窗口 ID 和标题。若应用未运行，可以先执行 `node tests/client.mjs '["open",{}]'`。
 
 确认桌面版处于普通聊天模式后，可运行一次真实问答。此命令会使用当前账号创建聊天并发送测试消息。
 
@@ -256,13 +269,16 @@ node tests/client.mjs '["send",{"window":12345,"new_chat":false,"title":"ChatGPT
 
 ## 工具速查
 
-共 21 个工具。下表用 `?` 标记可选参数。`ask` 和 `send` 共享 `prompt`、`window?`、`new_chat?`、`title?`、`files?`、`project?` 和 `allow_work?`。`prompt` 最长 50,000 个字符。
+共 24 个工具。下表用 `?` 标记可选参数。`ask` 和 `send` 共享 `prompt`、`window?`、`new_chat?`、`title?`、`files?`、`project?` 和 `allow_work?`。`prompt` 最长 50,000 个字符。
 
 | 工具 | 参数与用途 |
 | --- | --- |
 | `chatgpt_status` | 无参数，检查应用、权限及窗口 |
 | `chatgpt_open` | `window?`，启动应用或唤起指定窗口 |
-| `chatgpt_new_window` | 无参数，创建独立窗口 |
+| `chatgpt_new_window` | 无参数，优先复用可用的专用窗口，否则新建 |
+| `chatgpt_list_windows` | 无参数，列出窗口归属、最近任务和验收标记 |
+| `chatgpt_close_window` | `window`、`task_id`，确认验收并尝试关闭该任务的专用窗口 |
+| `chatgpt_cleanup_windows` | 无参数，重试关闭已验收的空闲窗口 |
 | `chatgpt_inspect` | `window`，查看标题、草稿、附件、菜单及控件 |
 | `chatgpt_new_chat` | `window`，在指定窗口新建聊天 |
 | `chatgpt_list_chats` | `window`，读取侧栏可访问的聊天标题 |

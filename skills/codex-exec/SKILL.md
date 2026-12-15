@@ -26,7 +26,7 @@ description: 用户调用 /codex-exec 或明确要求将具体任务或已确认
 
 ## 派发前
 
-1. 调用 `chatgpt_status`，必要时 `chatgpt_open`。新任务优先 `chatgpt_new_window`，用 `chatgpt_inspect` 检查窗口和草稿。保留已有输入。用 `chatgpt_select_mode` 查看菜单并按实际完整名称选择 Codex。
+1. 调用 `chatgpt_status`，必要时 `chatgpt_open`。先调用 `chatgpt_list_windows` 核对任务归属。独立任务只调用一次 `chatgpt_new_window` 获取可复用或新建的专用窗口，记下返回的 window。若超时，先检查现有窗口，不要反复创建。返工或恢复原任务始终沿用原 window 和对话，用 `chatgpt_inspect` 检查窗口和草稿。保留已有输入。用 `chatgpt_select_mode` 查看菜单并按实际完整名称选择 Codex。
 2. 用 `chatgpt_select_project` 列出并选择当前工作区对应的已有项目。核对项目和路径，重名或无法确定时暂停。必要时派发只读路径核对任务，确认前不允许修改。
 3. 选择项目后检查 `chatgpt_inspect` 的 `controls` 中模型选择器的当前值，核对本次目标模型和推理强度。未匹配时用 `chatgpt_select_model` 传 `window` 获取 `menu`，再传 `window` 和菜单完整 `name` 选择。若模型和强度分开显示，逐项选择并重新读取。不要将参数简写直接当成菜单名。每次派发和返工前均须确认两项实际值；菜单中出现目标或点击成功不代表已选中。若不可用、无法操作或无法验证，报告目标、实际值和阻塞原因，请用户手动调整后复核，禁止擅自降级或发送任务。
 
@@ -36,4 +36,5 @@ description: 用户调用 /codex-exec 或明确要求将具体任务或已确认
 - 用 `chatgpt_send` 传实际 `window`、最新 `title`、`new_chat:false`、`allow_work:true`、`prompt`。项目选择器可见时传 `project` 核对。记录 `task_id`。同一窗口串行执行，优先复用原对话。
 - 按任务时长间隔查询 `chatgpt_task_status`，只在需要时取 `chatgpt_get_response`。`submitted`、`running`、`pending` 均未完成。超时、断线或 `unconfirmed` 时用 `chatgpt_list_tasks`、窗口状态及原对话恢复，核对后继续，禁止盲目重发。需审批时请用户处理。
 - `completed` 只表示收到回复。逐项对照验收标准审查证据，区分本地测试、部署与真实环境验证。缺少证据或未达标时，在原对话明确差距和复测要求，继续派发、复验，直到通过。重复失败时调整策略，确无可行路径才报告阻塞。
+- 全部验收通过后，先保存结果和证据，再调用 `chatgpt_close_window`，传原 `window` 和最新已完成的 `task_id`。仅对本次托管任务执行。未验收、失败、等确认或需返工时保留原窗口。若返回 reason，保留窗口，不强关；下次任务开始前可用 `chatgpt_cleanup_windows` 重试清理已验收的空闲窗口。禁止用快捷键关闭窗口。
 - 不复述计划、不重复分析、不转贴过程日志。普通问题自主决策，只在重要决策、授权需求、真实阻塞或完成时简短汇报。最终说明完成情况、改动、验收证据和剩余风险。

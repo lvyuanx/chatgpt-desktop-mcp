@@ -43,11 +43,19 @@ if op != "status" {
   _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
   usleep(150000)
 }
+let session = "\(app.processIdentifier)-\(app.launchDate?.timeIntervalSince1970 ?? 0)"
+func active(_ e: E) -> Bool {
+  app.isActive && (get(e, "Main") as? Bool ?? true)
+    && [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .leftMouseDragged]
+      .contains {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < 12
+      }
+}
 let windows = get(root, "Windows") as? [E] ?? []
 if op == "status" {
   out(
     [
-      "running": true, "trusted": true,
+      "running": true, "trusted": true, "session": session,
       "windows": windows.map { ["id": wid($0), "title": str($0, "Title")] as [String: Any] },
     ] as [String: Any])
 }
@@ -57,7 +65,7 @@ if op == "newWindow" {
   let found = menus.filter { ["新建窗口", "New Window"].contains(str($0, "Title")) }
   guard found.count == 1 else { fail("未找到新建窗口菜单") }
   press(found[0])
-  out(["requested": true])
+  out(["requested": true, "session": session, "previous": windows.map(wid)])
 }
 let target = req["window"] as? Int ?? 0
 guard let win = windows.first(where: { target == 0 || wid($0) == target }), wid(win) > 0 else {
@@ -123,7 +131,7 @@ let edits = items.filter {
   $0.r == "AXTextArea"
     && [
       "询问 ChatGPT", "使用 ChatGPT 工作", "随心输入", "Ask ChatGPT", "Ask anything", "Work with ChatGPT",
-      "Message Codex",
+      "Message Codex", "和 Codex 一起工作",
     ].contains($0.t)
 }
 let draft = edits.count == 1 ? (get(edits[0].e, "Value") as? String) : nil
@@ -265,9 +273,24 @@ for i in items {
   }
 }
 flush()
+if op == "close" {
+  guard req["session"] as? String == session, app.launchDate != nil, !active(win),
+    edits.count == 1, empty, stops.isEmpty, attachments.isEmpty, !uploading, done,
+    !items.contains(where: {
+      $0.r == "AXSheet" || $0.r == "AXMenu"
+        || ($0.r == "AXGroup" && str($0.e, "Subrole") == "AXApplicationDialog")
+    }),
+    messages == req["messages"] as? [[String: String]],
+    str(win, "Title") == req["expected"] as? String,
+    let close = get(win, "CloseButton"), !active(win)
+  else { fail("窗口状态变化，已保留") }
+  press(close as! E)
+  out(["requested": true])
+}
 out(
   [
-    "window": wid(win), "title": str(win, "Title"), "editor": edits.first?.t ?? "",
+    "active": active(win), "window": wid(win), "title": str(win, "Title"),
+    "editor": edits.first?.t ?? "",
     "hasDraft": !empty, "busy": !stops.isEmpty, "complete": done, "messages": messages,
     "attachments": attachments, "uploading": uploading,
     "menu": main.filter { $0.r.hasPrefix("AXMenuItem") }.map { $0.t },

@@ -1,3 +1,4 @@
+import { blocked } from "./windows.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -22,6 +23,9 @@ const db = new DatabaseSync(join(dir, "tasks.sqlite"));
 db.exec(
   `CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,data TEXT); DELETE FROM tasks WHERE json_extract(data,'$.started') < ${Date.now() - 7 * 86400000}`,
 );
+db.exec(
+  `CREATE TABLE IF NOT EXISTS managed(session TEXT, id INTEGER, task TEXT, title TEXT, accepted INTEGER DEFAULT 0, PRIMARY KEY(session,id))`,
+);
 const bridge = fileURLToPath(new URL("../bin/bridge", import.meta.url));
 function ax(
   op: string,
@@ -29,10 +33,11 @@ function ax(
   arg?: string,
   expected?: string,
   files?: string[],
+  extra?: object,
 ) {
   const r = JSON.parse(
     execFileSync(bridge, [], {
-      input: JSON.stringify({ op, window, arg, expected, files }),
+      input: JSON.stringify({ op, window, arg, expected, files, ...extra }),
       encoding: "utf8",
       timeout: 20000,
       maxBuffer: 16 * 1024 * 1024,
@@ -62,7 +67,10 @@ function refresh(id: string, stop = false) {
     return report(t);
   const s = read(t.window);
   t.status = evaluate(t, s);
-  if (t.status === "completed") t.response = s.messages.at(-1)!.text;
+  if (t.status === "completed") {
+    t.response = s.messages.at(-1)!.text;
+    db.prepare("UPDATE managed SET title=? WHERE task=?").run(s.title, id);
+  }
   if (stop) {
     if (t.status !== "running") throw Error("无法确认目标正在生成，未停止");
     ax("stop", t.window, "", s.title);
@@ -96,6 +104,18 @@ function fresh(w: number) {
       return s;
   }
   throw Error("新聊天未就绪，未发送");
+}
+function dispatch(a: any) {
+  // Window creation cannot be rolled back with SQLite. Keep its ownership on a rejected send.
+  const result = locked(() => {
+    try {
+      return submit(a);
+    } catch (e) {
+      return e instanceof Error ? e : new Error(String(e));
+    }
+  });
+  if (result instanceof Error) throw result;
+  return result;
 }
 function submit(a: any) {
   if (!a.window && !a.new_chat) throw Error("续聊需指定窗口");
@@ -139,7 +159,11 @@ function submit(a: any) {
     JSON.stringify(check.messages) !== JSON.stringify(s.messages)
   )
     throw Error("界面或内容变化，未发送，请检查草稿");
+  const session = ax("status").session;
   ax("send", w, a.prompt, s.title, a.files);
+  db.prepare(
+    "UPDATE managed SET task=?,title=NULL,accepted=0 WHERE session=? AND id=?",
+  ).run(t.task_id, session, w);
   save(t);
   return report(t);
 }
@@ -193,22 +217,171 @@ tool("open", "启动或唤起 ChatGPT，可指定窗口", opt, (a) => {
   if (a.window) ax("raise", a.window);
   return ax("status");
 });
-function newWindow() {
-  const old = ax("status").windows.map((x: any) => x.id);
-  ax("newWindow");
-  for (let i = 0; i < 20; i++) {
-    wait(400);
-    const created = ax("status").windows.filter(
-      (x: any) => !old.includes(x.id),
-    );
-    if (created.length === 1) {
-      const s = inspect(created[0].id);
-      if (s.editor) return s;
-    }
-  }
-  throw Error("新窗口未就绪，请查询状态");
+type Managed = {
+  id: number;
+  session: string;
+  task: string | null;
+  title: string | null;
+  accepted: number;
+};
+function owned(session: string) {
+  return db
+    .prepare("SELECT * FROM managed WHERE session=?")
+    .all(session) as unknown as Managed[];
 }
-tool("new_window", "创建独立窗口并返回窗口 ID，已有草稿会保留", {}, () =>
+function release(row: Managed, reuse = false) {
+  const window = row.id;
+  try {
+    if (!row.accepted || !row.task || !row.title)
+      return { window, reason: "尚未验收" };
+    const t = load(row.task),
+      s = read(window),
+      reason = blocked(t, s, row.title);
+    if (reason) return { window, reason };
+    if (reuse) {
+      fresh(window);
+      db.prepare(
+        "UPDATE managed SET task=NULL,title=NULL,accepted=0 WHERE session=? AND id=?",
+      ).run(row.session, window);
+      return { window, reused: true };
+    }
+    ax("close", window, undefined, row.title, undefined, {
+      session: row.session,
+      messages: s.messages,
+    });
+    for (let i = 0; i < 8; i++) {
+      wait(250);
+      const status = ax("status");
+      if (
+        status.session === row.session &&
+        !status.windows.some((v: any) => v.id === window)
+      ) {
+        db.prepare("DELETE FROM managed WHERE session=? AND id=?").run(
+          row.session,
+          window,
+        );
+        return { window, closed: true };
+      }
+    }
+    return { window, reason: "关闭未确认" };
+  } catch (e) {
+    return { window, reason: String(e) };
+  }
+}
+function inventory() {
+  const status = ax("status");
+  if (!status.session) return [];
+  const rows = owned(status.session);
+  return status.windows.map((v: any) => {
+    const row = rows.find((r) => r.id === v.id);
+    let state = "unmanaged";
+    if (row) {
+      state = "reserved";
+      if (row.task) {
+        try {
+          state = load(row.task).status;
+        } catch {
+          state = "expired";
+        }
+      }
+    }
+    return {
+      ...v,
+      managed: !!row,
+      task_id: row?.task,
+      status: state,
+      accepted: !!row?.accepted,
+    };
+  });
+}
+tool("list_windows", "查看窗口归属和最近一次任务状态", {}, inventory);
+tool(
+  "close_window",
+  "仅验收通过后调用。标记最新任务通过并尝试关闭 MCP 窗口",
+  { ...win, ...task },
+  (a) =>
+    locked(() => {
+      const status = ax("status"),
+        row = owned(status.session).find(
+          (r) => r.id === a.window && r.task === a.task_id,
+        );
+      if (!row || load(a.task_id).status !== "completed")
+        throw Error("非托管窗口或任务未完成、已变更");
+      db.prepare("UPDATE managed SET accepted=1 WHERE task=?").run(a.task_id);
+      return release({ ...row, accepted: 1 });
+    }),
+);
+tool("cleanup_windows", "仅清理已验收且空闲的 MCP 窗口", {}, () =>
+  locked(() => {
+    const status = ax("status");
+    return owned(status.session)
+      .filter(
+        (r) => r.accepted && status.windows.some((v: any) => v.id === r.id),
+      )
+      .map((r) => release(r));
+  }),
+);
+function newWindow() {
+  const status = ax("status");
+  if (!status.session) throw Error("请先打开 ChatGPT");
+  for (const r of owned(status.session)) {
+    if (
+      !r.task &&
+      status.windows.some((v: any) => v.id === r.id && v.title === "ChatGPT")
+    ) {
+      const s = inspect(r.id);
+      if (
+        !s.active &&
+        !s.hasDraft &&
+        !s.busy &&
+        !s.message_count &&
+        !s.attachments.length &&
+        !s.uploading &&
+        !s.menu.length &&
+        s.editor
+      )
+        return s;
+    }
+    if (
+      r.accepted &&
+      status.windows.some((v: any) => v.id === r.id) &&
+      release(r, true).reused
+    )
+      return inspect(r.id);
+  }
+  const start = ax("newWindow");
+  let candidate = 0;
+  for (let i = 0; i < 24; i++) {
+    wait(400);
+    const now = ax("status");
+    const created = now.windows.filter(
+      (v: any) => v.id && !start.previous.includes(v.id),
+    );
+    if (now.session !== start.session || created.length > 1)
+      throw Error("窗口归属不明确，未接管");
+    if (created.length !== 1) continue;
+    const w = created[0].id;
+    if (candidate && candidate !== w) throw Error("窗口变化，未接管");
+    candidate = w;
+    if (i < 2) continue;
+    let s;
+    try {
+      s = inspect(w);
+    } catch {
+      continue;
+    }
+    if (!s.editor) continue;
+    if (s.busy || s.message_count || s.title !== "ChatGPT")
+      throw Error("新窗口未处于空白聊天，未接管");
+    db.prepare("INSERT INTO managed(session,id) VALUES(?,?)").run(
+      now.session,
+      w,
+    );
+    return s;
+  }
+  throw Error("新窗口未就绪，请查询状态，勿重复创建");
+}
+tool("new_window", "优先复用已验收的空闲窗口，否则创建专用窗口", {}, () =>
   locked(newWindow),
 );
 tool("inspect", "查看窗口、输入状态和可用控件", win, (a) => inspect(a.window));
@@ -241,14 +414,14 @@ tool(
   "send",
   "提交并返回任务 ID。默认新聊天，续聊传 new_chat=false 和 title。工作模式可能操作文件，仅在用户明确授权时开启",
   ask,
-  (a) => locked(() => submit(a)),
+  (a) => dispatch(a),
 );
 tool(
   "ask",
   "提交并等待。超时仅结束等待，不自动重发。工作模式可能操作文件",
   { ...ask, timeout: z.number().int().min(1).max(3600).default(300) },
   async (a) => {
-    let t = locked(() => submit(a));
+    let t = dispatch(a);
     const until = Date.now() + a.timeout * 1000;
     while (Date.now() < until) {
       await sleep(1250);

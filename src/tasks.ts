@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 export type Message = { role: string; text: string };
 export type Snapshot = {
+  active?: boolean;
   attachments: string[];
   uploading: boolean;
   window: number;
