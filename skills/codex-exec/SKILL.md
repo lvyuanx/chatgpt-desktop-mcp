@@ -14,9 +14,9 @@ description: 用户调用 /codex-exec 或明确要求将已确认计划交给桌
 从本次 `/codex-exec` 后的文字或用户明确给出的本次执行要求提取模型和推理强度。不要从计划里的示例、代码或历史任务猜测。只影响桌面 Codex 执行任务，不改变 Antigravity 自身模型。
 
 - 每次独立调用从 `GPT-6.3 Astra` 和 `low`（轻度）开始，只覆盖用户指定的字段。同一计划的追问和返工沿用本次选择，直到用户明确变更。不要将覆盖值写回默认配置。
-- 忽略大小写、连字符和多余空格。将 `gpt6.3 astar`、`gpt6.3 astra` 识别为 `GPT-6.3 Astra`。其他模型须按桌面菜单唯一匹配，不要自行换成相似型号。
+- 忽略大小写、连字符和多余空格。将 `gpt6.3 astra` 识别为 `GPT-6.3 Astra`。模型名须与桌面菜单唯一匹配，不自动纠正拼写。无法匹配时请用户确认，不要改用相似型号。
 - 支持中文和英文强度，例如 `low`、轻度，`medium`、中等，`high`、高、高强度。使用界面实际对应选项。只给强度时沿用默认模型，只给模型时沿用 low。若指定内容有歧义，先澄清，不要静默回退。
-- `/codex-exec gpt6.3 astar high` 与 `/codex-exec 这次用 GPT-6.3 Astra，推理强度调高到 high` 均要求 GPT-6.3 Astra + high。`/codex-exec` 恢复 GPT-6.3 Astra + low。
+- `/codex-exec gpt6.3 astra high` 与 `/codex-exec 这次用 GPT-6.3 Astra，推理强度调高到 high` 均要求 GPT-6.3 Astra + high。`/codex-exec` 恢复 GPT-6.3 Astra + low。
 
 ## 派发前
 

@@ -134,7 +134,7 @@ cp -i skills/codex-exec/SKILL.md ~/.gemini/config/skills/codex-exec/SKILL.md
 | 输入 | 本次桌面 Codex 使用的模型和推理强度 |
 | --- | --- |
 | `/codex-exec` | 默认 GPT-6.3 Astra，low（轻度） |
-| `/codex-exec gpt6.3 astar high` | GPT-6.3 Astra，high。兼容 `astar` 拼写 |
+| `/codex-exec gpt6.3 astra high` | GPT-6.3 Astra，high |
 | `/codex-exec 这次用 GPT-6.3 Astra，推理强度设为高` | GPT-6.3 Astra，high |
 | `/codex-exec high` | 默认模型，high |
 | `/codex-exec 使用 GPT-6.2 Sol` | 指定模型，默认 low，需桌面版支持 |
