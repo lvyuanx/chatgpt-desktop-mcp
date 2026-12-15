@@ -1,46 +1,244 @@
 # chatgpt-desktop-mcp
 
-本机 macOS 的 stdio MCP 服务。用 Swift 辅助功能控制已登录的 ChatGPT 桌面版 `com.openai.codex`。本机验证环境为 Apple Silicon、中文界面、Node.js 24。无需 API Key，任务使用当前账号和桌面端已有权限。服务没有 HTTP 监听端口。
+让 Codex 或其他支持 **MCP stdio** 的客户端操作 Mac 上已登录的 ChatGPT 桌面版。你可以让客户端把问题发到独立窗口、读取回复、带着文件继续追问，或在已有的 Codex 项目里提交工作任务。
 
-## 直接使用
+服务通过 macOS 辅助功能读取和操作真实窗口，复用桌面版账号，无需配置 OpenAI API Key。**执行期间请保持 Mac 解锁，并把目标窗口留给服务使用。**
 
-在重新加载 MCP 配置后的 Codex 新会话中说「调用 chatgpt-desktop 的 chatgpt_ask，新建普通聊天，问它 17 × 23，只返回答案」。不要在执行期间操作目标窗口。若没有发现工具，重启宿主。可先用 `chatgpt_status` 找窗口，再用 `chatgpt_inspect` 查看输入状态。窗口 ID 每次打开可能不同。
+[安装与配置](#安装与配置) · [首次验证](#首次验证) · [使用示例](#使用示例) · [工具速查](#工具速查) · [故障排查](#故障排查)
 
-```json
-{"prompt":"17 × 23 等于多少？仅回复数值。","timeout":60}
+## 能做什么
+
+| 场景 | 操作方式 |
+| --- | --- |
+| 快速问答 | `chatgpt_ask` 默认打开独立窗口，新建聊天并等待回复 |
+| 连续追问 | 按窗口 ID 和聊天标题定位对话，读取历史消息后继续发送 |
+| 长任务 | `chatgpt_send` 返回任务 ID，客户端可以先做其他事，稍后查询结果 |
+| 文件分析 | 上传本地文件或图片，确认附件就绪后连同问题一起发送 |
+| 项目协作 | 在 Codex 模式列出已有项目，选定项目后显式允许工作模式 |
+| 桌面控制 | 查看可选模型和工具、切换模式、请求停止生成或点击下载按钮 |
+
+**兼容范围**：已在 Apple Silicon、中文界面、Node.js 24 的 macOS 环境验证。当前桥接程序识别的应用标识为 `com.openai.codex`。其他应用标识、界面语言或版本可能需要适配。菜单、模型和项目以桌面版实际显示为准。
+
+## 安装与配置
+
+### 1. 检查环境
+
+先安装并登录 ChatGPT 桌面版，准备 Git、Node.js 24 或更高版本、npm 和带 Swift 编译器的 Xcode Command Line Tools。使用自动注册脚本还需要 Codex CLI。
+
+```bash
+node --version
+npm --version
+xcrun --find swiftc
+codex --version  # 仅自动注册到 Codex 时需要
 ```
 
-省略 window 默认开独立窗口。若默认模式是工作，先用 `chatgpt_new_window`，在空白窗口调用 `chatgpt_select_mode` 传 `name` 为 `聊天`。如果侧栏是 Codex，先无参数名打开模式菜单，按返回的完整名称切换到 ChatGPT。已有草稿、附件不匹配、界面变化时会停止。不要盲目重试已提交的指令。
+如果找不到 `swiftc`，运行 `xcode-select --install` 并完成安装。在 **系统设置 → 隐私与安全性 → 辅助功能** 中，为启动 MCP 的宿主应用授权。终端测试与图形客户端可能分别需要授权。
 
-## 项目与目录
-
-1. `chatgpt_open` 唤起应用，`chatgpt_new_window` 获取独立窗口。以下工具均传实际 `window`。
-2. `chatgpt_select_mode` 不传 name 查看选项，再传菜单中的 Codex 完整名称。如果已是 Codex，跳过此步。
-3. `chatgpt_select_project` 不传 name 列出侧栏已有项目，再传 `name` 打开该项目的新聊天。检查 `controls` 中的 `切换项目：项目名`。仅支持已加入桌面版的工作目录，路径重名时请先在应用中区分。不会自动改变权限。
-4. `chatgpt_send` 可按下例提交。title 用 `chatgpt_inspect` 返回的实际值。工作模式可能访问文件、运行命令、调用外部工具，只委托已获授权的任务。遇到审批由本人在桌面端处理。
-
-```json
-{"window":12345,"new_chat":false,"title":"ChatGPT","project":"example-project","allow_work":true,"prompt":"仅回复 READY，不读取文件，不调用工具。"}
+```bash
+git clone https://github.com/lvyuanx/chatgpt-desktop-mcp.git
+cd chatgpt-desktop-mcp
 ```
 
-5. 用 `chatgpt_task_status` 或 `chatgpt_get_response` 传 `task_id` 查询。异步任务按查询刷新，收到 completed 后可跨进程读取缓存。`chatgpt_list_tasks` 列出最近任务。`chatgpt_stop` 只对已匹配且正在生成的任务请求停止。`chatgpt_ask` 同步等待，超时不会取消桌面任务。遇到 unconfirmed 时先核对窗口和聊天，切回原聊天后再查询。确认前不要切走或发下一条消息。重复的同一问题和相同轮数可能无法区分。
+### 2. 选择一种注册方式
 
-## 对话、工具与文件
+#### 方式 A · 自动注册到 Codex
 
-- `chatgpt_new_chat` 在指定窗口新建聊天。`chatgpt_list_chats`、`chatgpt_switch_chat` 按侧栏可访问的唯一标题切换。`chatgpt_get_messages` 返回界面可读取的最近消息。富文本、代码、表格可能拆行或重复，长对话可能只加载部分历史。
-- `chatgpt_select_model`、`chatgpt_select_tool` 先不传 name 查看菜单，再传完整菜单名称。菜单项随账号和版本变化。点击后检查界面确认，子菜单不保证可用。
-- `chatgpt_upload_file`、`chatgpt_upload_image` 接受绝对路径 `path`，粘贴会触发上传。使用前确认文件可发送给 ChatGPT。等待 inspect 中 uploading 为 false，并核对 attachments。再调用 ask 或 send，传 `new_chat:false`、`window`、`title` 和 `files:["mcp-sample.txt"]`，files 只填文件名。剪贴板会临时替换，未被其他应用改写时尝试恢复。
-- `chatgpt_download_file` 传 `name` 点击唯一的下载按钮。保存位置和确认弹窗由桌面应用决定，返回 clicked 不代表文件落盘。
-
-## 安装、验证与卸载
-
-需要 macOS Command Line Tools、Node.js 24+ 和已登录的桌面版。为启动服务的宿主开启系统设置中的隐私与安全性 → 辅助功能。界面树未就绪时先唤起应用，等待几秒再试。应用隐藏、锁屏、切换桌面和版本更新可能影响读取。依赖 macOS 私有窗口编号函数 `_AXUIElementGetWindow`，系统升级后可能需要适配。
-
-```sh
+```bash
 bash scripts/install.sh
-node tests/client.mjs '["status",{}]'
-npm test
-bash scripts/uninstall.sh
+codex mcp get chatgpt-desktop
 ```
 
-可用 `CODEX_CLI` 指定 Codex 可执行文件。安装脚本注册当前目录，移动目录后需重新安装。其他客户端可配置 stdio，命令是 node 的绝对路径，参数是本目录 dist/index.js 的绝对路径。只连接可信客户端。任务记录包含提问摘要哈希、附件名及已完成回复明文，保存在 `~/Library/Application Support/chatgpt-desktop-mcp/tasks.sqlite`，启动时清理超过七天的记录。卸载仅取消注册，保留文件和聊天历史。
+脚本依次安装锁定依赖、编译 Swift 和 TypeScript、运行单元测试，并注册名为 `chatgpt-desktop` 的 stdio 服务。若机器上有多个 Codex CLI，可在运行脚本前设置 `export CODEX_CLI="/实际路径/codex"`。
+
+#### 方式 B · 手动配置 Codex 或其他客户端
+
+先构建，再打印配置需要的两个绝对路径。
+
+```bash
+npm ci
+npm run build
+npm test
+node -p 'process.execPath'
+node -p 'require("node:path").resolve("dist/index.js")'
+```
+
+将下方的 `command` 和 `args` 分别替换为最后两条命令的输出。**已使用方式 A 的用户无需重复添加。**
+
+Codex 用户可在 `~/.codex/config.toml` 中添加以下配置。
+
+```toml
+[mcp_servers.chatgpt-desktop]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/chatgpt-desktop-mcp/dist/index.js"]
+```
+
+支持 `mcpServers` 的 JSON 客户端可将以下条目合并到现有配置中，保留其他服务。
+
+```json
+{
+  "mcpServers": {
+    "chatgpt-desktop": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/chatgpt-desktop-mcp/dist/index.js"]
+    }
+  }
+}
+```
+
+保存后重新加载客户端的 MCP 配置或重启客户端。服务由客户端按需启动，无需单独监听端口。移动仓库或更换 Node.js 安装位置后，请更新绝对路径。
+
+## 首次验证
+
+在仓库根目录运行自带的测试客户端。第一条命令只检查连接，不发送聊天消息。
+
+```bash
+node tests/client.mjs '["status",{}]'
+```
+
+正常情况下会看到 `tools 21`。`running` 表示应用是否运行，`trusted` 表示当前进程是否有辅助功能权限，`windows` 列出窗口 ID 和标题。若应用未运行，可以先执行 `node tests/client.mjs '["open",{}]'`。
+
+确认桌面版处于普通聊天模式后，可运行一次真实问答。此命令会使用当前账号创建聊天并发送测试消息。
+
+```bash
+node tests/client.mjs '["ask",{"prompt":"请只回复 MCP_READY","timeout":60}]'
+```
+
+返回中出现 `"status":"completed"` 和 `"response":"MCP_READY"` 即表示收发成功。测试客户端只打印每次结果的前 800 个字符，单次调用超时为 90 秒。长任务建议使用 `send`。
+
+## 使用示例
+
+可以直接对已连接服务的客户端说：
+
+> 用 chatgpt-desktop 新开一个普通聊天，请它比较两种缓存更新策略。拿到回复后，在同一对话追问各自的失败场景，最后整理成表格。
+
+以下命令均在仓库根目录运行。测试客户端会自动补上 `chatgpt_` 前缀。直接调用 MCP 时，请使用完整工具名，并将数组第二项作为工具参数。**将示例中的窗口 ID、标题、任务 UUID、项目名和文件路径换成实际值。**
+
+### 在同一对话追问
+
+先查窗口，再读取目标窗口的标题和最近消息。桌面版可能自动改名，发送时使用 `inspect` 最新返回的 `title`。
+
+```bash
+node tests/client.mjs '["status",{}]'
+node tests/client.mjs '["inspect",{"window":12345}]' '["get_messages",{"window":12345,"limit":4}]'
+node tests/client.mjs '["ask",{"window":12345,"new_chat":false,"title":"缓存更新策略","prompt":"把刚才的失败场景整理成表格。","timeout":60}]'
+```
+
+`new_chat` 默认为 `true`。**只传 `window` 仍会新建聊天**。续聊必须同时传 `new_chat:false`、`window` 和 `title`。
+
+### 异步提交和查询
+
+```bash
+node tests/client.mjs '["send",{"prompt":"比较轮询与事件通知，分别给出适用场景。"}]'
+```
+
+从返回值复制 `task_id`，替换下面的 UUID。可以在另一个终端或稍后的进程中查询。
+
+```bash
+node tests/client.mjs '["task_status",{"task_id":"12345678-1234-4123-8123-123456789abc"}]'
+node tests/client.mjs '["get_response",{"task_id":"12345678-1234-4123-8123-123456789abc"}]'
+```
+
+两个查询工具都会刷新未完成的任务。**在首次读到 `completed` 之前，保留原窗口和对话，不要发送下一条消息。** 服务按查询读取界面，完成后才把回复存入本地缓存。
+
+| 返回值 | 下一步 |
+| --- | --- |
+| `submitted`、`running`、`pending` | 已提交、正在生成或等待完整回复，稍后再次查询 |
+| `needs_confirmation` | 到桌面版查看并处理审批，然后继续查询 |
+| `unconfirmed` | 当前界面与任务不匹配或尚未刷新。核对原窗口和聊天，避免重复发送 |
+| `completed` | 从 `response` 读取结果 |
+| `stop_requested` | 已请求停止，请在桌面版确认实际状态 |
+| `timed_out: true` | `ask` 结束等待，桌面任务可能仍在运行。使用原 `task_id` 继续查询 |
+
+### 上传文件并提问
+
+先用 `new_window` 创建空白窗口。**粘贴附件就可能触发上传**，只选择允许发送给 ChatGPT 的文件。
+
+```bash
+node tests/client.mjs '["new_window",{}]'
+node tests/client.mjs '["upload_file",{"window":12345,"path":"/absolute/path/to/notes.txt"}]'
+node tests/client.mjs '["inspect",{"window":12345}]'
+```
+
+等到 `uploading` 为 `false` 且 `attachments` 中出现 `notes.txt`，再用当前标题提交。`path` 需要绝对路径，`files` 只填当前窗口内的全部附件名。
+
+```bash
+node tests/client.mjs '["ask",{"window":12345,"new_chat":false,"title":"ChatGPT","files":["notes.txt"],"prompt":"提取文档中的行动项和负责人。","timeout":60}]'
+```
+
+图片可改用 `upload_image`。如果桌面版返回下载按钮，先从 `inspect.controls` 获取唯一的完整按钮名称，再调用 `download_file`。`clicked` 只表示点击成功，请在桌面版确认保存位置和文件是否落盘。
+
+### 在指定 Codex 项目中工作
+
+在空闲窗口中调用 `select_mode` 查看 `menu`，再用完整选项名切换到 Codex。若已在 Codex 模式，直接列出项目。
+
+```bash
+node tests/client.mjs '["select_mode",{"window":12345}]'
+node tests/client.mjs '["select_mode",{"window":12345,"name":"Codex 构建、调试和发布"}]'
+node tests/client.mjs '["select_project",{"window":12345}]'
+node tests/client.mjs '["select_project",{"window":12345,"name":"example-project"}]'
+```
+
+`select_project` 在已有项目里新建聊天，不会自动发送任务。核对返回的 `title` 和 `controls` 中的 `切换项目：example-project`，再提交。示例只做连接测试。
+
+```bash
+node tests/client.mjs '["send",{"window":12345,"new_chat":false,"title":"ChatGPT","project":"example-project","allow_work":true,"prompt":"仅回复 READY，不读取文件，不执行命令，不调用工具。"}]'
+```
+
+`project` 用来核对已选项目，不能直接打开任意文件夹。`allow_work` 默认为 `false`。打开它后，任务可能使用桌面版已有权限读取或修改文件、执行命令和调用外部工具。只在授权范围内使用，并自行处理桌面审批。
+
+## 工具速查
+
+共 21 个工具。下表用 `?` 标记可选参数。`ask` 和 `send` 共享 `prompt`、`window?`、`new_chat?`、`title?`、`files?`、`project?` 和 `allow_work?`。`prompt` 最长 50,000 个字符。
+
+| 工具 | 参数与用途 |
+| --- | --- |
+| `chatgpt_status` | 无参数，检查应用、权限及窗口 |
+| `chatgpt_open` | `window?`，启动应用或唤起指定窗口 |
+| `chatgpt_new_window` | 无参数，创建独立窗口 |
+| `chatgpt_inspect` | `window`，查看标题、草稿、附件、菜单及控件 |
+| `chatgpt_new_chat` | `window`，在指定窗口新建聊天 |
+| `chatgpt_list_chats` | `window`，读取侧栏可访问的聊天标题 |
+| `chatgpt_switch_chat` | `window`、`title`，按唯一标题切换 |
+| `chatgpt_get_messages` | `window`、`limit?`，读取最近 1–100 条消息，默认 10 条 |
+| `chatgpt_ask` | 共享参数及 `timeout?`，等待 1–3600 秒，默认 300 秒 |
+| `chatgpt_send` | 共享参数，提交后返回任务 ID |
+| `chatgpt_task_status`、`chatgpt_get_response` | `task_id`，刷新状态并返回已完成的回复 |
+| `chatgpt_list_tasks` | 无参数，列出最近 50 条任务记录，不含回复正文 |
+| `chatgpt_stop` | `task_id`，仅对匹配且正在生成的任务请求停止 |
+| `chatgpt_select_mode`、`chatgpt_select_model`、`chatgpt_select_tool` | `window`、`name?`，省略名称查看菜单，传完整名称选择 |
+| `chatgpt_select_project` | `window`、`name?`，列出或选择已有项目 |
+| `chatgpt_upload_file`、`chatgpt_upload_image` | `window`、`path`，粘贴本地文件或图片 |
+| `chatgpt_download_file` | `window`、`name`，点击以“下载”或“Download”开头的唯一按钮 |
+
+## 故障排查
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 客户端找不到服务 | 核对 Node.js 与 `dist/index.js` 的绝对路径，重新构建并重载客户端 |
+| `trusted:false` 或辅助功能报错 | 检查实际启动服务的宿主是否获授权，重启该宿主后再试 |
+| `windows` 为空、界面未就绪 | 唤起应用并解锁屏幕，等窗口加载后重新运行 `status` 和 `inspect` |
+| 输入框已有草稿或附件不一致 | 先自行保存草稿，核对附件列表。新窗口也可能同步已有草稿 |
+| 当前为工作模式 | 普通问答可在空白窗口用 `select_mode` 传 `name` 为 `聊天`，不要为绕过报错开启工作权限 |
+| 控件匹配数为 0 或大于 1 | 展开侧栏、关闭无关菜单，核对语言和完整标题。重名时手动定位后再检查窗口 |
+| 查询不到刚才的回复 | 切回原对话，等待界面刷新。可用 `list_tasks` 找回任务 ID，用 `get_messages` 核对消息 |
+
+## 数据与限制
+
+- 服务只通过本机 stdio 与客户端通信。发送的消息和附件仍由桌面版处理。只接入可信客户端。
+- 任务记录保存在 `~/Library/Application Support/chatgpt-desktop-mcp/tasks.sqlite`，包含提问哈希、附件名和已缓存的明文回复。服务启动时清理创建时间超过七天的记录。
+- 粘贴期间可能临时替换剪贴板。若没有其他程序改写剪贴板，服务会尝试恢复原内容。
+- 读取范围取决于辅助功能树。长对话可能只加载部分消息，表格和代码可能拆行或重复。相同轮数和相同问题的不同对话可能无法区分。
+- 窗口识别依赖 macOS 私有函数 `_AXUIElementGetWindow`。系统或桌面版更新后可能需要适配。图片上传、下载、停止生成以及多级菜单仍需按具体版本实测。
+
+## 更新与卸载
+
+在仓库根目录更新，完成后重启 MCP 客户端。
+
+```bash
+git pull --ff-only
+npm ci
+npm run build
+npm test
+```
+
+自动注册的 Codex 用户可运行 `bash scripts/uninstall.sh` 取消注册。手动配置的客户端请移除 `chatgpt-desktop` 配置项。卸载脚本保留源码、本地任务数据库和桌面版聊天历史。
