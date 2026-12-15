@@ -4,7 +4,7 @@
 
 服务通过 macOS 辅助功能读取和操作真实窗口，复用桌面版账号，无需配置 OpenAI API Key。**执行期间请保持 Mac 解锁，并把目标窗口留给服务使用。**
 
-[安装与配置](#安装与配置) · [Antigravity 接入](#antigravity-接入) · [委派计划](#使用-codex-exec-委派计划) · [首次验证](#首次验证) · [使用示例](#使用示例) · [工具速查](#工具速查) · [故障排查](#故障排查)
+[安装与配置](#安装与配置) · [Antigravity 接入](#antigravity-接入) · [委派任务](#使用-codex-exec-委派任务) · [首次验证](#首次验证) · [使用示例](#使用示例) · [工具速查](#工具速查) · [故障排查](#故障排查)
 
 ## 能做什么
 
@@ -116,9 +116,9 @@ node -e 'console.log(JSON.stringify({mcpServers:{"chatgpt-desktop":{command:proc
 
 若终端测试通过而 Antigravity 报权限错误，请检查 macOS 辅助功能中启动服务的 Antigravity 宿主是否也已获授权。若找不到服务，先核对当前工作区、JSON 格式和两个绝对路径，再重新加载配置。更多配置项见 [Google Antigravity MCP 官方文档](https://antigravity.google/docs/mcp/)。
 
-### 使用 codex-exec 委派计划
+### 使用 codex-exec 委派任务
 
-完成上面的 MCP 接入并验证连接后，可以安装仓库中的 [全局 Skill](skills/codex-exec/SKILL.md)。MCP 提供桌面操作工具，`/codex-exec` 告诉 Antigravity 如何派发计划、跟踪结果和要求返工。只安装 MCP 不会自动添加这条命令。
+完成上面的 MCP 接入并验证连接后，可以安装仓库中的 [全局 Skill](skills/codex-exec/SKILL.md)。MCP 提供桌面操作工具，`/codex-exec` 告诉 Antigravity 如何派发任务、跟踪结果和要求返工。只安装 MCP 不会自动添加这条命令。
 
 **安装或更新**。在仓库根目录执行以下命令。若已有同名技能，`cp -i` 会在覆盖前询问，保留自定义内容时请手动合并。
 
@@ -129,7 +129,17 @@ cp -i skills/codex-exec/SKILL.md ~/.gemini/config/skills/codex-exec/SKILL.md
 
 重新加载 Antigravity 或打开新对话，输入 `/codex-exec` 查找技能。若没有提示，核对文件路径与 [Antigravity Skills 文档](https://antigravity.google/docs/skills/)，重启客户端后再试。
 
-**先制定计划，再在同一对话中执行**。例如先说「请为当前项目制定登录模块的回归测试计划，列出验收标准，先不要执行」。审阅计划后，任选下面一条发送。调用命令即表示同意执行该计划。
+**直接描述任务**。无需先写计划。以下示例任选一条在 Antigravity 对话中发送。
+
+```text
+/codex-exec 修复登录接口返回 500 的问题，并补充回归测试
+/codex-exec gpt6.3 astra high 优化订单列表查询，给出优化前后的耗时对比
+/codex-exec 使用 GPT-6.3 Astra，推理强度设为高，检查当前改动，只报告问题，不修改文件
+```
+
+明确写出的任务优先，不会顺带执行无关旧计划。简单任务直接派发，复杂任务由 Antigravity 简要拆分后交给 Codex 实施。
+
+**执行已有计划**。如果只输入命令或模型参数，技能会查找当前对话中最新已确认且尚未完成的计划。没有可执行计划时，会询问具体任务。下表中的命令都适用于这种方式。
 
 | 输入 | 本次桌面 Codex 使用的模型和推理强度 |
 | --- | --- |
@@ -139,11 +149,11 @@ cp -i skills/codex-exec/SKILL.md ~/.gemini/config/skills/codex-exec/SKILL.md
 | `/codex-exec high` | 默认模型，high |
 | `/codex-exec 使用 GPT-6.2 Sol` | 指定模型，默认 low，需桌面版支持 |
 
-覆盖仅适用于本次计划及其返工。下次单独使用 `/codex-exec` 仍以 GPT-6.3 Astra + low 为目标。它不会更改 Antigravity 自己的模型，也不影响直接调用 MCP 的默认行为。
+覆盖仅适用于本次任务及其返工。下次单独使用 `/codex-exec` 仍以 GPT-6.3 Astra + low 为目标。它不会更改 Antigravity 自己的模型，也不影响直接调用 MCP 的默认行为。
 
 Antigravity 负责关键决策、派发和验收，桌面 Codex 负责开发、测试和修复。Antigravity 会按技能指令核对项目、模型和推理强度，异步提交任务，检查修改与测试证据，未达标时继续委派返工。请保持目标窗口打开，审批由用户处理。
 
-**模型选择依赖桌面界面**。Skill 通过自然语言解析要求，MCP 按可见菜单项操作。若当前版本没有暴露强度选项、模型不可用或无法确认选中状态，技能要求暂停派发。此时在目标 Codex 窗口手动选好模型和强度，再告诉 Antigravity「重新核对后继续原计划」。
+**模型选择依赖桌面界面**。Skill 通过自然语言解析要求，MCP 按可见菜单项操作。若当前版本没有暴露强度选项、模型不可用或无法确认选中状态，技能要求暂停派发。此时在目标 Codex 窗口手动选好模型和强度，再告诉 Antigravity「重新核对后继续原任务」。
 
 ## 首次验证
 
